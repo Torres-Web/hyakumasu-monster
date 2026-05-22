@@ -29,6 +29,10 @@
             display: flex;
             flex-direction: column;
             user-select: none;
+            /* モバイルでのダブルタップズームを防止 */
+            touch-action: manipulation;
+            position: fixed;
+            width: 100%;
         }
 
         .font-cyber { font-family: 'Orbitron', sans-serif; }
@@ -43,6 +47,7 @@
             border: 1px solid rgba(0, 242, 255, 0.2);
             box-shadow: 0 0 30px rgba(0, 0, 0, 0.5);
             overflow: auto;
+            -webkit-overflow-scrolling: touch;
         }
 
         .math-grid {
@@ -64,7 +69,6 @@
             z-index: 1;
         }
 
-        /* ガイドライン機能 */
         .cell.guide-row { background: var(--guide-color) !important; }
         .cell.guide-col { background: var(--guide-color) !important; }
 
@@ -130,6 +134,7 @@
             color: white;
             box-shadow: 0 4px 0 #000;
             transition: all 0.05s;
+            touch-action: none;
         }
         .btn-key:active { transform: translateY(3px); box-shadow: 0 1px 0 #000; background: var(--primary); color: #000; }
         .btn-del { background: #3d1c2a; color: var(--accent-red); font-size: 1.2rem; }
@@ -137,6 +142,27 @@
         /* プログレス・エフェクト */
         .bar-container { height: 8px; background: #000; border-radius: 4px; overflow: hidden; margin-top: 4px; }
         .bar-fill { height: 100%; background: linear-gradient(90deg, var(--secondary), var(--primary)); transition: width 0.3s; box-shadow: 0 0 10px var(--primary); }
+
+        /* 紙吹雪 */
+        .confetti {
+            position: fixed;
+            width: 10px;
+            height: 10px;
+            z-index: 100;
+            pointer-events: none;
+            animation: fall 3s linear forwards;
+        }
+        @keyframes fall {
+            to { transform: translateY(100vh) rotate(720deg); opacity: 0; }
+        }
+
+        .fanfare-text {
+            animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        @keyframes popIn {
+            from { transform: scale(0); opacity: 0; }
+            to { transform: scale(1); opacity: 1; }
+        }
     </style>
 </head>
 <body class="bg-[#0f111a]">
@@ -197,6 +223,7 @@
         <!-- リザルト -->
         <div id="result-screen" class="hidden absolute inset-0 z-[60] bg-black/95 flex flex-col items-center justify-center p-6">
             <div class="w-full max-w-sm bg-[#1a1d2e] rounded-[40px] p-8 border border-cyan-500/30 text-center shadow-[0_0_50px_rgba(0,242,255,0.2)]">
+                <div id="fanfare-msg" class="text-red-500 font-black text-3xl mb-2 fanfare-text hidden">パンパカパーン！</div>
                 <div class="text-cyan-400 font-black tracking-widest text-xs mb-2">MISSION COMPLETE</div>
                 <div id="res-time" class="text-6xl font-black font-cyber text-white mb-6 tracking-tighter">00:00.00</div>
                 
@@ -238,6 +265,46 @@
     </div>
 
     <script>
+        // Web Audio API
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        function playFanfare() {
+            const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
+            let startTime = audioCtx.currentTime;
+            notes.forEach((freq, i) => {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(freq, startTime + i * 0.15);
+                gain.gain.setValueAtTime(0.1, startTime + i * 0.15);
+                gain.gain.exponentialRampToValueAtTime(0.01, startTime + i * 0.15 + 0.4);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(startTime + i * 0.15);
+                osc.stop(startTime + i * 0.15 + 0.4);
+            });
+        }
+
+        function createConfetti() {
+            for (let i = 0; i < 60; i++) {
+                const confetti = document.createElement('div');
+                confetti.className = 'confetti';
+                confetti.style.left = Math.random() * 100 + 'vw';
+                confetti.style.top = '-10px';
+                confetti.style.backgroundColor = `hsl(${Math.random() * 360}, 70%, 50%)`;
+                confetti.style.animationDelay = Math.random() * 2 + 's';
+                document.body.appendChild(confetti);
+                setTimeout(() => confetti.remove(), 5000);
+            }
+        }
+
+        // モバイルズーム防止の強化
+        let lastTouchEnd = 0;
+        document.addEventListener('touchend', (e) => {
+            const now = Date.now();
+            if (now - lastTouchEnd <= 300) e.preventDefault();
+            lastTouchEnd = now;
+        }, false);
+
         const AVATARS = [
             {lv: 1,  emoji: '👾', name: 'データバグ'},
             {lv: 5,  emoji: '🤖', name: 'ミニボット'},
@@ -267,18 +334,18 @@
         }
 
         function startGame(m) {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
             g = { mode: m, rows: [], cols: [], cur: 0, ans: Array(100).fill(''), start: Date.now(), timer: null, solved: 0, miss: 0, combo: 0 };
             document.getElementById('start-screen').classList.add('hidden');
             document.getElementById('game-view').classList.remove('hidden');
             document.getElementById('key-ui').classList.remove('hidden');
 
-            // 数値生成
             const shuffle = () => [...Array(10).keys()].sort(() => Math.random() - 0.5);
             g.cols = shuffle();
             g.rows = m === '-' ? shuffle().map(n => n + 10) : shuffle();
             if(m === '÷') {
                 g.cols = Array.from({length:10}, (_,i) => i+1).sort(() => Math.random()-0.5);
-                g.rows = shuffle().map(n => n + 1); // 商
+                g.rows = shuffle().map(n => n + 1);
             }
 
             renderGrid();
@@ -289,14 +356,11 @@
         function renderGrid() {
             const grid = document.getElementById('math-grid');
             grid.innerHTML = '';
-            
-            // 角
             const corner = document.createElement('div');
             corner.className = 'cell header-cell sticky top-0 left-0 z-30 font-cyber text-cyan-400';
             corner.innerText = g.mode;
             grid.appendChild(corner);
 
-            // 列ヘッダー
             g.cols.forEach((n, i) => {
                 const c = document.createElement('div');
                 c.className = 'cell header-cell sticky top-0 font-mono';
@@ -305,7 +369,6 @@
                 grid.appendChild(c);
             });
 
-            // 行
             for(let r=0; r<10; r++) {
                 const rh = document.createElement('div');
                 rh.className = 'cell header-cell sticky left-0 font-mono';
@@ -333,35 +396,29 @@
             const r = Math.floor(idx/10);
             const c = idx%10;
 
-            document.getElementById(`c-${idx}`).classList.add('active-cell');
-            document.getElementById(`row-h-${r}`).classList.add('active-target');
-            document.getElementById(`col-h-${c}`).classList.add('active-target');
-
-            // 割り算のヒント表示
-            if(g.mode === '÷') {
-                document.getElementById(`row-h-${r}`).innerText = g.rows[r] * g.cols[c];
+            const targetCell = document.getElementById(`c-${idx}`);
+            if (targetCell) {
+                targetCell.classList.add('active-cell');
+                document.getElementById(`row-h-${r}`).classList.add('active-target');
+                document.getElementById(`col-h-${c}`).classList.add('active-target');
+                if(g.mode === '÷') document.getElementById(`row-h-${r}`).innerText = g.rows[r] * g.cols[c];
+                for(let i=0; i<10; i++) {
+                    document.getElementById(`c-${r*10 + i}`).classList.add('guide-row');
+                    document.getElementById(`c-${i*10 + c}`).classList.add('guide-col');
+                }
+                targetCell.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
             }
-
-            // ガイドライン
-            for(let i=0; i<10; i++) {
-                document.getElementById(`c-${r*10 + i}`).classList.add('guide-row');
-                document.getElementById(`c-${i*10 + c}`).classList.add('guide-col');
-            }
-            
-            document.getElementById(`c-${idx}`).scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
         }
 
         function press(key) {
             const cell = document.getElementById(`c-${g.cur}`);
             if(cell.classList.contains('correct')) return;
-
             if(key === 'C') {
                 g.ans[g.cur] = '';
                 cell.innerText = '';
                 cell.classList.remove('wrong');
                 return;
             }
-
             if(g.ans[g.cur].length < 3) g.ans[g.cur] += key;
             cell.innerText = g.ans[g.cur];
             check();
@@ -372,7 +429,6 @@
             const val = parseInt(g.ans[idx]);
             const r = Math.floor(idx/10);
             const c = idx%10;
-            
             let target;
             switch(g.mode) {
                 case '+': target = g.rows[r] + g.cols[c]; break;
@@ -390,7 +446,6 @@
                 g.combo++;
                 updateProg();
                 if(g.mode === '÷') document.getElementById(`row-h-${r}`).innerText = '?';
-                
                 if(g.solved === 100) end();
                 else setTimeout(nextCell, 50);
             } else if(g.ans[idx].length >= target.toString().length) {
@@ -437,6 +492,11 @@
             document.getElementById('res-acc').innerText = `${Math.max(0, 100 - g.miss)}%`;
             document.getElementById('res-exp-val').innerText = `+${exp}`;
             
+            // お祝い演出
+            document.getElementById('fanfare-msg').classList.remove('hidden');
+            playFanfare();
+            createConfetti();
+
             let rank = 'C';
             if(time < 60) rank = 'S+';
             else if(time < 100) rank = 'S';
@@ -451,7 +511,7 @@
 
             setTimeout(() => {
                 const bar = document.getElementById('res-exp-bar');
-                bar.style.width = `${(newLv.curExp/newLv.req)*100}%`;
+                if (bar) bar.style.width = `${(newLv.curExp/newLv.req)*100}%`;
             }, 500);
         }
 
